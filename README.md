@@ -33,6 +33,15 @@ Windows có thể bấm **start-demo.cmd** sau khi clone. Lần đầu cần Int
 
 ## File chạy chính
 
+Nếu sửa code bằng IDE trên máy, có thể dùng `.venv` ngay trong dự án để IDE tìm đủ thư viện. Môi trường này chỉ dùng cục bộ và không đưa lên GitHub; chạy Docker vẫn không cần nó:
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+Trong IDE chọn interpreter `.venv/Scripts/python.exe`. Chạy demo bằng `start-demo.cmd` hoặc lệnh Docker ở trên; không cần kích hoạt `.venv` cho Docker.
+
 ```text
 app.py                Mở FastAPI và gắn giao diện/API
 shop/api.py           Nhận HTTP, outbox dispatcher, điều khiển worker
