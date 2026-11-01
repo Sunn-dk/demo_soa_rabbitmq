@@ -67,7 +67,7 @@ def inline(text):
 
 story=[Paragraph('MỘC STUDIO / SEMINAR RABBITMQ',styles['h1']),
        Paragraph('Hướng dẫn chạy, lời thuyết trình và giải thích code',styles['h2']),
-       Paragraph('Bản ngày 31/10/2026, cấu trúc shop/. Giải thích cho người mới đọc code: chức năng, lý do dùng, hậu quả khi xóa/đổi, câu trả lời GV và vị trí hàm lấy từ source hiện tại.',styles['body']),
+       Paragraph('Bản ngày 01/11/2026, cấu trúc shop/. Giải thích cho người mới đọc code: chức năng, lý do dùng, hậu quả khi xóa/đổi, câu trả lời GV và vị trí hàm lấy từ source hiện tại.',styles['body']),
        Paragraph('Chạy nhanh',styles['h2']),
        code_block(['git clone https://github.com/Sunn-dk/demo_soa_rabbitmq.git','cd demo_soa_rabbitmq','docker compose --profile kafka up -d --build --wait --wait-timeout 240']),
        Paragraph('Cài Git và Docker Desktop, mở Docker trước. Web: http://localhost:8000. Hộp thư Mailpit: http://localhost:8025. RabbitMQ Management: http://localhost:15672 (guest / guest). Không cần cài Python/Node khi chạy Docker.',styles['body']),
@@ -112,10 +112,10 @@ story += [Paragraph('Mục lục',styles['h1']),toc,PageBreak(),Paragraph('Sơ �
               'Kafka: pause partition lỗi\nRetry hoặc DLQ rồi commit/resume']),
           Paragraph('Email vẫn có thể lặp nếu SMTP đã nhận nhưng process chết trước khi ghi sổ. Kafka pause ở đây là chính sách giữ thứ tự của app; partition khác không bị bắt buộc dừng. Sơ đồ Mermaid từng nút/file nằm ở docs/LUONG_XU_LY.md.',styles['body'])]
 
-for name in ['SO_TAY_DOC_CODE.md','DEMO_CUA_HANG.md','SO_SANH_KAFKA.md','KET_QUA_KIEM_THU.md']:
+for name in ['SO_TAY_DOC_CODE.md','DEMO_CUA_HANG.md']:
     story.append(PageBreak())
     lines=(ROOT/'docs'/name).read_text(encoding='utf8').splitlines()
-    paragraph=[];code=[];in_code=False
+    paragraph=[];code=[];in_code=False;table_headers=None
     def flush():
         if paragraph:
             story.append(Paragraph(inline(' '.join(paragraph)),styles['body']));paragraph.clear()
@@ -131,21 +131,22 @@ for name in ['SO_TAY_DOC_CODE.md','DEMO_CUA_HANG.md','SO_SANH_KAFKA.md','KET_QUA
             cells=[x.strip() for x in line.strip('|').split('|')]
             if all(re.fullmatch(r'[-: ]+',x) for x in cells):continue
             # Paragraph rows allow the comparison to print at a readable size.
-            labels=['Bài toán','RabbitMQ','Kafka','Kết luận']
-            if cells[0]=='Bài toán':continue
-            if len(cells)==4:
-                story.append(Paragraph(inline(' · '.join(labels[i]+': '+c for i,c in enumerate(cells))),styles['body']))
+            if table_headers is None:
+                table_headers=cells;continue
+            story.append(Paragraph(inline(' · '.join((table_headers[i]+': ' if i<len(table_headers) else '')+c for i,c in enumerate(cells))),styles['body']))
             continue
-        if not line.strip():flush();continue
+        if not line.strip():flush();table_headers=None;continue
         if line.startswith('# '):flush();story.append(Paragraph(inline(line[2:]),styles['h1']));continue
         if line.startswith('## '):flush();story.append(Paragraph(inline(line[3:]),styles['h2']));continue
+        if line.startswith('### '):flush();story.append(Paragraph(inline(line[4:]),styles['h2']));continue
+        if line.strip()=='---':flush();continue
         if line.startswith('- '):flush();story.append(Paragraph('- '+inline(line[2:]),styles['body']));continue
         paragraph.append(line)
     flush()
 
 # Source positions are computed, never carried over from the old root modules.
 story += [PageBreak(),Paragraph('Phụ lục: mở đúng hàm, đúng dòng',styles['h1']),
-          Paragraph('Dòng được tính trực tiếp từ source khi build ngày 31/10/2026. Đổi code thì tạo lại PDF. Mã SHA-256 đầu mỗi file dùng đối chiếu phiên bản nội dung, không phải mật khẩu.',styles['body'])]
+          Paragraph('Dòng được tính trực tiếp từ source khi build ngày 01/11/2026. Đổi code thì tạo lại PDF. Mã SHA-256 đầu mỗi file dùng đối chiếu phiên bản nội dung, không phải mật khẩu.',styles['body'])]
 for relative in ['app.py','shop/api.py','shop/store.py','shop/broker.py','shop/worker.py','shop/fulfillment.py']:
     source=(ROOT/relative).read_text(encoding='utf8')
     story.append(Paragraph(relative+' | SHA-256 '+hashlib.sha256(source.encode()).hexdigest()[:12],styles['h2']))
@@ -176,7 +177,7 @@ for relative,start,end,label in [
 
 def footer(canvas,doc):
     canvas.setFont('Guide',8);canvas.setFillColor(colors.HexColor('#727970'))
-    canvas.drawString(46,27,'Mộc Studio | RabbitMQ seminar | 31/10/2026')
+    canvas.drawString(46,27,'Mộc Studio | RabbitMQ seminar | 01/11/2026')
     canvas.drawRightString(A4[0]-46,27,str(doc.page))
 
 output=ROOT/'output/pdf/Huong_Dan_Demo_Cua_Hang_RabbitMQ.pdf'

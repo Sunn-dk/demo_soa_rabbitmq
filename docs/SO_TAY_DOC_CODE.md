@@ -276,7 +276,7 @@ FastAPI nhận HTTP/route/lifespan; Uvicorn chạy server ASGI; Pydantic đọc 
 
 Các file v3 trùng mục tiêu đã được loại khỏi source: API/worker/producer/SQLite cũ, Kafka replay riêng cũ, legacy HTML/JS/CSS, test v3 và hướng dẫn v3. Chỉ còn bộ API/store/broker/worker/fulfillment của cửa hàng. Phần connection AMQP dùng chung trước đây được chuyển vào broker của cửa hàng, không xóa mất nó. Endpoint `/lab` và `/api/state` v3 không còn; dùng `/api/shop/state`.
 
-Các môi trường cá nhân như .venv/.vscode và dữ liệu đang có không bị tự xóa. Những bản test/cache có thể cất ngoài thư mục dự án sau khi dừng container tương ứng. Giấy phép font phải giữ khi phát hành font.
+Bản chạy Docker không cần .venv. Môi trường Python, model chép lời và các bản test cũ được cất riêng ngoài dự án, không đi kèm bản clone; dữ liệu đơn hàng và cấu hình IDE cá nhân được giữ. Giấy phép font phải giữ khi phát hành font.
 
 ## 17. Hai mươi câu hỏi GV hay xoáy và cách trả lời ngắn
 
@@ -344,3 +344,128 @@ Các diễn giải là tóm lược gắn với code demo, không trích nguyên
 - [Mailpit API](https://mailpit.axllent.org/docs/api-v1/): xem message, raw MIME và attachment để đối chiếu.
 
 Phụ lục vị trí hàm trong PDF được lấy từ AST của chính source khi tạo tài liệu, tránh học theo số dòng của bản file cũ.
+
+
+---
+
+# So sánh cho bài toán tạo hóa đơn và gửi email
+
+Đối chiếu tài liệu chính thức ngày 28/10/2026. Demo cố định RabbitMQ 4.3.6 và Kafka 4.2.0; không khẳng định đây là bản mới nhất.
+
+## Điều kiện chung và khác biệt có chủ ý
+
+Hai transport cùng catalogue, giá server, SQLite, `shop/fulfillment.py: fulfill()`, PDF ReportLab và SMTP Mailpit; nhịp quan sát cùng một setting. Mỗi hệ chạy một broker trên cùng máy. RabbitMQ dùng classic work queues, Kafka dùng Consumer Groups truyền thống, mỗi process xử lý tuần tự bản ghi đã poll. Kafka có 2 partition/topic, RF=1; không dùng Share Groups. Đây là so sánh mô hình phục vụ bài toán, không phải benchmark năng lực cực đại.
+
+| Bài toán | RabbitMQ đang chạy | Kafka đang chạy | Kết luận đúng phạm vi |
+|---|---|---|---|
+| Thêm 4 worker xử lý các hóa đơn độc lập | 4 consumer cùng queue, prefetch=1 | 4 consumer trong group, 2 partition → 2 consumer có assignment | RabbitMQ thêm mức song song mà không cần tăng partition cho bài toán này |
+| Một email sai, hai email đúng phía sau | NACK riêng tin lỗi, DLX route tới DLQ; tin tốt tiếp tục | Cùng partition 0, chính sách giữ thứ tự pause ở lỗi, chưa commit | RabbitMQ có ACK/NACK và dead-letter routing từng tin; Kafka app cần chiến lược offset/retry phù hợp |
+| Khôi phục lỗi Kafka | Không áp dụng | App publish `.email.dead`, đợi delivery, commit nguồn rồi resume | Kafka làm được DLQ; trong demo đây là code ứng dụng, không phải Kafka tự tạo DLQ |
+| Sập sau lưu PDF trước xác nhận | Unacked được giao lại khi kết nối chết | Record chưa commit được group đọc lại sau đổi owner | Cả hai cần idempotency với hiệu ứng bên ngoài broker |
+| Thêm ứng dụng phân tích sau khi đã xử lý | Tin trong classic queue đã ACK không còn để consumer mới đọc lại | Group analytics mới đọc lịch sử còn retention, không làm lại nghiệp vụ | Kafka log thuận tiện cho nhiều ứng dụng độc lập dùng lại lịch sử |
+
+## Thí nghiệm 1: partition là đơn vị gán việc của classic group
+
+`shop/broker.py: PARTITIONS=2`; mỗi vai trò có topic riêng. `shop/worker.py: kafka()` đăng ký callback `on_assign`, lưu assignment thực vào SQLite. UI đếm consumer có partition, không đếm process đang chạy thành năng lực xử lý. Nút chuẩn bị chờ 4 RabbitMQ consumer và 2 Kafka consumer có assignment trước khi báo sẵn sàng.
+
+Có thể tăng partition để có 4 consumer hoạt động, hoặc lập lịch song song trong consumer; cần thiết kế xử lý offset khi hoàn tất lệch thứ tự và bảo vệ thứ tự theo key. Tăng partition cũng có ảnh hưởng phân bố key. Không diễn giải kết quả là Kafka chỉ chạy được hai worker hoặc RabbitMQ luôn nhanh hơn.
+
+## Thí nghiệm 2: lỗi nghiệp vụ khác lỗi broker
+
+Seed tạo email thiếu dấu @ để handler thật từ chối; không ném lỗi riêng chỉ bên Kafka. Cùng ba đơn được route partition 0 trong thí nghiệm để dễ nhìn thấy thứ tự. Kafka callback giữ message lỗi trong bộ nhớ và pause đúng partition đó; vẫn poll giữ group membership. Partition khác không bị pause bởi quy tắc này.
+
+Ứng dụng có hai cách khôi phục: sửa địa chỉ rồi xử lý lại record chưa commit, hoặc publish error envelope vào topic `.dead`, đợi xác nhận rồi commit nguồn và resume. Crash giữa publish DLQ và commit có thể sinh bản lỗi lặp. Kafka transactions có thể giải quyết một số luồng Kafka→Kafka; không tự làm SQLite/SMTP thành transaction Kafka.
+
+RabbitMQ khai báo DLX và binding tới `.failed`; `basic_nack(requeue=False)` kích hoạt routing lỗi. Với classic queue một node, đây không phải bảo đảm tuyệt đối chặng DLQ không mất tin khi đích lỗi. Có thể chọn quorum queues và chính sách phù hợp khi triển khai thật.
+
+## Thí nghiệm 3: lợi thế log của Kafka
+
+`POST /api/shop/replay` tạo group analytics ID mới, đọc topic hiện tại từ earliest còn retention và commit offset của group riêng. Chỉ đọc tối đa 100 record, không gọi `fulfill()`. Cửa hàng hiển thị bản ghi công việc (task), không giả vờ đó là hệ thống phân tích doanh thu đầy đủ. Tiền và hóa đơn trong DB không thay đổi vì đọc lại.
+
+Muốn fanout RabbitMQ tới nhiều ứng dụng, có thể route bản sao tới các queue riêng ngay từ đầu. Muốn lưu log/replay theo mô hình RabbitMQ, xem Streams; không nói RabbitMQ nói chung không thể replay. Kafka Share Groups có chia sẻ record và xác nhận record, khác mô hình classic group của thí nghiệm.
+
+## Kết luận dùng để thuyết trình
+
+“Trong luồng gửi hóa đơn gồm các công việc độc lập, RabbitMQ cho cách phân phối, xác nhận và cô lập lỗi trực tiếp ở mức message. Kafka mạnh khi coi dữ liệu là log để nhiều ứng dụng đọc và đọc lại. Sự phù hợp phụ thuộc mô hình xử lý, thứ tự, lịch sử và vận hành; không kết luận từ tên sản phẩm hoặc vài giây trên một laptop.”
+
+## Nguồn học chính thức
+
+- [RabbitMQ Work Queues](https://www.rabbitmq.com/tutorials/tutorial-two-python): chia việc, manual ACK, persistence, prefetch.
+- [RabbitMQ ACK và publisher confirms](https://www.rabbitmq.com/docs/confirms): hai chặng xác nhận độc lập, Unacked và requeue khi kết nối mất.
+- [RabbitMQ Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): điều kiện dead-letter, routing và giới hạn an toàn.
+- [Apache Kafka 4.2 Introduction](https://kafka.apache.org/42/getting-started/introduction/): topic, partition, consumer groups và retention.
+- [Apache Kafka 4.2 Design](https://kafka.apache.org/42/design/design/): assignment theo partition, delivery semantics, offset và Share Groups.
+- [RabbitMQ Streams](https://www.rabbitmq.com/docs/streams): mô hình log/replay khác classic work queue.
+- [Mailpit](https://mailpit.axllent.org/docs/): SMTP, giao diện xem thư, attachments và API kiểm thử.
+
+
+---
+
+# Tài liệu RabbitMQ và Kafka từ nguồn chính thức
+
+Đối chiếu ngày **27/10/2026**. Nguồn chính là tài liệu của dự án RabbitMQ, Apache Kafka và Pika. Link `/docs/` có thể chuyển sang bản mới theo thời gian; khi học sâu hãy chọn đúng phiên bản của broker. Lab cố định image RabbitMQ **4.3.6** và Kafka **4.2.0** để thực hành lặp lại; không khẳng định đây là phiên bản mới nhất.
+
+## Học theo thứ tự này
+
+| Mã | Tài liệu | Cần hiểu / bài tập |
+|---|---|---|
+| R0 | [RabbitMQ Hello World, Python](https://www.rabbitmq.com/tutorials/tutorial-one-python) | Gửi và nhận một message. Xác định process producer và consumer. |
+| R1 | [RabbitMQ Work Queues](https://www.rabbitmq.com/tutorials/tutorial-two-python) | Manual ACK, persistence, prefetch. Tắt consumer, gửi vài tin rồi bật hai consumer. |
+| R2 | [RabbitMQ Publishers](https://www.rabbitmq.com/docs/publishers) | Body/properties, routing key, mandatory publish, trường hợp không route được. |
+| R3 | [Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms) | Phân biệt hai chặng xác nhận, Unacked, tự requeue khi connection mất. |
+| R4 | [RabbitMQ Routing, Python](https://www.rabbitmq.com/tutorials/tutorial-four-python) | Direct exchange, binding key khớp routing key. Thử key không có binding. |
+| R5 | [RabbitMQ Reliability Guide](https://www.rabbitmq.com/docs/reliability) | Trách nhiệm producer/broker/consumer, failure, redelivery và idempotency. |
+| R6 | [Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx) | Điều kiện dead-letter, cách route đến DLQ và giới hạn an toàn. |
+| R7 | [RabbitMQ Publish/Subscribe, Python](https://www.rabbitmq.com/tutorials/tutorial-three-python) | Fanout đến hai queue, khác hai consumer cùng một queue. |
+| R8 | [RabbitMQ Streams and Superstreams](https://www.rabbitmq.com/docs/streams) | Lưu log, đọc lại, khác work queue xóa sau ACK. |
+| R9 | [RabbitMQ Queues: Message Ordering](https://www.rabbitmq.com/docs/queues#message-ordering) | Thứ tự enqueue/delivery và tác động của consumer song song, priority, requeue. |
+| K1 | [Apache Kafka Introduction 4.2](https://kafka.apache.org/42/getting-started/introduction/) | Topic, partition, consumer group, retention và nhiều ứng dụng đọc. |
+| K2 | [Apache Kafka Design 4.2](https://kafka.apache.org/42/design/design/) | Delivery semantics, log, offset, Share Consumer/Share Groups. |
+| K3 | [Apache Kafka Quickstart 4.2](https://kafka.apache.org/42/getting-started/quickstart/) | Tạo topic, produce, consume, đọc dữ liệu từ đầu. |
+| P1 | [Pika FAQ: thread safety](https://pika.github.io/pika/latest/faq/) | Không chia sẻ tùy ý một BlockingConnection qua nhiều thread. |
+
+### Đọc thêm khi triển khai thật
+
+- [RabbitMQ Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): replication và giới hạn của từng loại queue.
+- [RabbitMQ Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): phạm vi prefetch, ứng xử khi có nhiều consumer.
+- [RabbitMQ Release Information](https://www.rabbitmq.com/release-information): phiên bản và vòng đời hỗ trợ, thay vì chọn image `latest` mà không biết đã đổi bản nào.
+- [Docker Get Docker](https://docs.docker.com/get-started/introduction/get-docker/): chuẩn bị môi trường cho lớp.
+
+## Trích dẫn ngắn để dùng trong seminar
+
+Các diễn giải sau là **tóm lược bằng tiếng Việt**, không phải trích nguyên văn:
+
+- **R1:** Work queue tách việc nhận tác vụ khỏi việc xử lý tốn thời gian. Nhiều worker có thể cùng nhận từ một queue.
+- **R3:** Publisher confirm nói về chặng gửi tới broker. Consumer ACK nói về một lượt giao tới consumer. Hai cơ chế độc lập.
+- **R5:** Giao lại có thể xảy ra khi lỗi kết nối, nên consumer phải xử lý an toàn khi gặp cùng tác vụ lần nữa.
+- **R6:** `basic_nack(requeue=False)` có thể dẫn đến dead-letter nếu queue đã cấu hình DLX. DLQ không tự xuất hiện chỉ vì có lỗi.
+- **R9:** Các cơ chế như giao lại và nhiều consumer khiến thứ tự quan sát/xử lý phức tạp hơn FIFO đơn giản.
+- **K1/K2:** Kafka giữ bản ghi theo log và chính sách retention; committed offset là vị trí đọc của group.
+
+Mỗi slide đã có mã nguồn tham chiếu và URL trong speaker notes. Khi nộp bài, có thể dùng danh mục này làm trang tài liệu tham khảo.
+
+## Những điều dễ học sai từ demo cũ
+
+| Cách nói dễ sai | Cách nói chính xác hơn |
+|---|---|
+| Queue làm nghiệp vụ chạy nhanh hơn | Queue tách thời điểm, đệm backlog và hỗ trợ phân phối việc; tốc độ xử lý còn phụ thuộc consumer và tài nguyên |
+| Bất đồng bộ nghĩa là mọi job hoàn tất theo thứ tự | Async mô tả sự độc lập thời điểm chờ; completion order phụ thuộc xử lý và điều phối |
+| Có ACK thì không thể trùng | Consumer có thể đã tạo hiệu ứng rồi sập trước ACK; cần idempotency |
+| Redis SETNX trước xử lý đủ chống mọi lỗi | Cần xét crash window và atomicity với hiệu ứng nghiệp vụ; khóa đơn thuần có thể khiến việc chưa làm bị coi là đã làm |
+| Durable/persistent đồng nghĩa tuyệt đối không mất tin | Cần xét confirms, replication, node failure và loại queue |
+| Kafka gặp tin lỗi thì toàn hệ thống bắt buộc kẹt | Đây có thể là chính sách retry của ứng dụng; có thể dùng error/DLQ topics và các chiến lược khác |
+| Kafka không thể có nhiều consumer hơn partition | Giới hạn gán partition đang nói tới Consumer Groups truyền thống; Share Groups có mô hình khác |
+| RabbitMQ không có replay | Phải nêu rõ classic work queue; RabbitMQ Streams hỗ trợ log/replay |
+| Đã commit thì Kafka xóa message | Commit cập nhật offset, dữ liệu còn phụ thuộc retention/compaction |
+| RabbitMQ luôn nhanh hơn Kafka / Kafka luôn đạt triệu tin/s | Thiếu ngữ cảnh cấu hình và phép đo kiểm soát, không dùng làm kết luận seminar |
+
+## Bài tập tự kiểm tra
+
+1. Vẽ lại message của một job cụ thể: body bytes, properties, routing key và queue đích.
+2. Không bật worker, gửi ba tin. Điều gì tăng? HTTP trả ý nghĩa gì?
+3. Bật hai worker, gửi tác vụ 6 giây rồi 1 giây. Phân biệt thứ tự gửi, giao và hoàn tất.
+4. Kill worker sau DELIVER. Broker xử lý tin chưa ACK ra sao?
+5. Kill sau DB COMMIT trước ACK. Vì sao một hóa đơn vẫn có hai lượt nhận?
+6. Cho Email và Analytics đều nhận một sự kiện: cần mấy queue? Khác thêm worker như thế nào?
+7. Trong Kafka, dùng group B mới và group A đã commit có điểm bắt đầu khác nhau thế nào?
+8. Nếu DB ghi thành công nhưng publish thất bại, đoạn demo này chưa giải quyết đầy đủ vấn đề nào? Tìm hiểu transactional outbox.

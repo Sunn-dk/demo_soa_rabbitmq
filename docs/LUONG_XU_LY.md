@@ -20,7 +20,7 @@ demo_soa_rabbitmq/
     shop.css             Bố cục, màu sắc, responsive
     products/            Ảnh sản phẩm
     fonts/               Font PDF tiếng Việt và giấy phép
-  docs/                  Sổ tay, sơ đồ, kịch bản, nguồn học, kết quả test
+  docs/                  Giải thích code/nguồn học, thoại/kịch bản, sơ đồ và PDF
   tests/                 Unit, integration, nghiệp vụ, trình duyệt
   tools/build_guide.py    Ghép tài liệu thành PDF để in
   Dockerfile             Image Python của web/worker
@@ -31,7 +31,7 @@ demo_soa_rabbitmq/
   data/                  Sinh khi chạy; không đưa lên GitHub
 ```
 
-`data/`, `output/` và log là dữ liệu phát sinh, không phải module phải học. Thư mục `.git/` phục vụ quản lý phiên bản. Không xóa DB hoặc volume khi cần giữ đơn hàng. `.venv/` và `.vscode/` là môi trường/cấu hình cá nhân, không được đưa vào bản clone.
+`data/`, `output/` và log là dữ liệu phát sinh, không phải module phải học. Thư mục `.git/` phục vụ quản lý phiên bản. Không xóa DB hoặc volume khi cần giữ đơn hàng. Bản Docker không cần `.venv/`; thư mục này đã được dọn. `.vscode/` là cấu hình IDE cá nhân, không được đưa vào bản clone. Kết quả kiểm thử nằm trong `tests/README.md`.
 
 ## 2. Quan hệ file: ai gọi ai?
 
