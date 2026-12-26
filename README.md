@@ -2,6 +2,10 @@
 
 Đặt hàng → tạo hóa đơn PDF → gửi email kèm PDF. Consumer chạy bằng process thật; xem queue, ACK, giao lại, DLQ và Kafka partition trên giao diện.
 
+## Video demo
+
+- [Video hướng dẫn & demo (SOA - Google Drive)](https://drive.google.com/drive/folders/1HYGq1YvN2_L4j3rLZGECZlW-Dq4e538k)
+
 ## Chỉ cần Git và Docker
 
 Cài Git và Docker Desktop, mở Docker và đợi Engine chạy. Windows dùng Linux containers/WSL 2; Linux dùng Docker Engine kèm Compose v2. Không cần Python, Node, tài khoản email hoặc `.env` để chạy mặc định.
